@@ -2,7 +2,7 @@ name: Publish signed Android build
 on:
   push:
     branches: [main]
-    paths: ['distribution/latest.json']
+    paths: ['distribution/latest.json', '.github/workflows/release.yml']
   workflow_dispatch:
 permissions:
   contents: write
@@ -19,8 +19,9 @@ jobs:
           cp distribution/latest.json .
           cat distribution/apk.part* > Nexora.apk
           test "$(sha256sum Nexora.apk | cut -d' ' -f1)" = "$(jq -r .sha256 latest.json)"
-          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          tools="$ANDROID_HOME/build-tools/35.0.0"
           "$tools/apksigner" verify --print-certs Nexora.apk > cert.txt
+          cat cert.txt
           grep -Fx 'Signer #1 certificate SHA-256 digest: 8f450959f2891082bd3cc7a1cfb12e8e2aeb882d2535d2f5860358d2852702cd' cert.txt
           code=$(jq -er '.versionCode | numbers' latest.json)
           "$tools/aapt" dump badging Nexora.apk > info.txt
@@ -29,3 +30,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "glass-$(jq -r .versionCode latest.json)" Nexora.apk latest.json --target "$GITHUB_SHA" --title "Nexora Glass build $(jq -r .versionCode latest.json)" --notes "Experimental on-device visual analysis. Results can be incorrect." --latest
+      - name: Check public download links
+        run: |
+          base=https://github.com/nadeemsshah33-png/Nexora-Glass/releases/latest/download
+          curl -fsSL --retry 4 --retry-all-errors "$base/latest.json" -o remote.json
+          cmp latest.json remote.json
+          curl -fsSL --retry 4 --retry-all-errors "$base/Nexora.apk" -o remote.apk
+          cmp Nexora.apk remote.apk
