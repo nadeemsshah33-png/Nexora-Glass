@@ -1,0 +1,49 @@
+name: Publish Nexora Motion
+on:
+  push:
+    branches: [main]
+    paths: ['motion/latest.json', '.github/workflows/motion.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: motion-release
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Reassemble and verify signed APK
+        run: |
+          set -eu
+          cat distribution/apk.part* > base.apk
+          python3 - <<'PY'
+          import json,base64,pathlib
+          P=pathlib.Path
+          b=P('base.apk').read_bytes()
+          with open('Nexora-Motion.apk','wb') as f:
+              for piece in json.loads(P('motion/delta.json').read_text()):
+                  f.write(base64.b64decode(piece,validate=True) if isinstance(piece,str) else b[piece[0]:piece[0]+piece[1]])
+          PY
+          test "$(sha256sum Nexora-Motion.apk|cut -d' ' -f1)" = "$(jq -r .sha256 motion/latest.json)"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/apksigner" verify --print-certs Nexora-Motion.apk > cert.txt
+          grep -Fx 'Signer #1 certificate SHA-256 digest: 39433a462e712b2d37b4653c8b31fc0877afd59cf49a91a007bf2480b7531123' cert.txt
+          code=$(jq -er '.versionCode|numbers' motion/latest.json)
+          "$tools/aapt" dump badging Nexora-Motion.apk > info.txt
+          grep -F "package: name='studio.nexora.motion' versionCode='$code'" info.txt
+          echo "CODE=$code" >> "$GITHUB_ENV"
+      - name: Publish Motion without replacing Glass
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view "motion-$CODE" >/dev/null 2>&1; then
+            gh release create "motion-$CODE" Nexora-Motion.apk motion/latest.json --target "$GITHUB_SHA" --title "Nexora Motion build $CODE" --notes "On-device visual analysis with automatic update checks. Android may ask you to confirm installation." --latest=false
+          fi
+      - name: Verify public update feed and download
+        run: |
+          curl -fsSL --retry 4 --retry-all-errors "https://raw.githubusercontent.com/nadeemsshah33-png/Nexora-Glass/main/motion/latest.json" -o feed.json
+          cmp motion/latest.json feed.json
+          curl -fsSL --retry 4 --retry-all-errors "https://github.com/nadeemsshah33-png/Nexora-Glass/releases/download/motion-$CODE/Nexora-Motion.apk" -o remote.apk
+          cmp Nexora-Motion.apk remote.apk
