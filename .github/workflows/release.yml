@@ -1,0 +1,31 @@
+name: Publish signed Android build
+on:
+  push:
+    branches: [main]
+    paths: ['distribution/latest.json']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify release
+        run: |
+          set -eu
+          cp distribution/latest.json .
+          cat distribution/apk.part* > Nexora.apk
+          test "$(sha256sum Nexora.apk | cut -d' ' -f1)" = "$(jq -r .sha256 latest.json)"
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$tools/apksigner" verify --print-certs Nexora.apk > cert.txt
+          grep -Fx 'Signer #1 certificate SHA-256 digest: 8f450959f2891082bd3cc7a1cfb12e8e2aeb882d2535d2f5860358d2852702cd' cert.txt
+          code=$(jq -er '.versionCode | numbers' latest.json)
+          "$tools/aapt" dump badging Nexora.apk > info.txt
+          grep -F "package: name='studio.nexora.glass' versionCode='$code'" info.txt
+      - name: Publish APK and update metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "glass-$(jq -r .versionCode latest.json)" Nexora.apk latest.json --target "$GITHUB_SHA" --title "Nexora Glass build $(jq -r .versionCode latest.json)" --notes "Experimental on-device visual analysis. Results can be incorrect." --latest
